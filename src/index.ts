@@ -241,6 +241,50 @@ async function getTelegramConfig(env: Env): Promise<{
   return { token: "", chatId: "", source: "none", enabled };
 }
 
+type TelegramRichText =
+  | string
+  | TelegramRichText[]
+  | { type: "bold" | "italic" | "code"; text: TelegramRichText };
+
+interface TelegramRichTableCell {
+  text?: TelegramRichText;
+  is_header?: true;
+  align: "left" | "center" | "right";
+  valign: "top" | "middle" | "bottom";
+}
+
+interface TelegramRichMessageButton {
+  text: TelegramRichText;
+  style?: "danger" | "success" | "primary";
+  url: string;
+}
+
+type TelegramInputRichBlock =
+  | { type: "heading"; size: 1 | 2 | 3 | 4 | 5 | 6; text: TelegramRichText }
+  | { type: "paragraph"; text: TelegramRichText }
+  | { type: "blockquote"; blocks: TelegramInputRichBlock[]; credit?: TelegramRichText }
+  | { type: "divider" }
+  | { type: "footer"; text: TelegramRichText }
+  | {
+      type: "table";
+      cells: TelegramRichTableCell[][];
+      is_bordered?: true;
+      is_striped?: true;
+      is_compact?: true;
+      caption?: TelegramRichText;
+    }
+  | {
+      type: "buttons";
+      buttons: TelegramRichMessageButton[];
+      align?: "left" | "center" | "right";
+    };
+
+interface TelegramInputRichMessage {
+  blocks: TelegramInputRichBlock[];
+  is_rtl?: boolean;
+  skip_entity_detection?: boolean;
+}
+
 async function sendTelegramNotification(
   botToken: string,
   chatId: string,
@@ -255,35 +299,82 @@ async function sendTelegramNotification(
   }
 ): Promise<{ ok: boolean; error?: string }> {
   const portalUrl = `https://mail.${payload.domain}`;
-  const header = payload.isTest ? "🔔 <b>Y Mail — Test Notification</b>" : "📩 <b>New Email — Y Mail</b>";
-  const lines = [
-    header,
-    "",
-    `<b>Subject:</b> ${escapeHtml((payload.subject || "(No Subject)").slice(0, 200))}`,
-    `<b>From:</b> ${escapeHtml((payload.from || "Unknown").slice(0, 200))}`,
-    `<b>To:</b> ${escapeHtml((payload.to || `hi@${payload.domain}`).slice(0, 200))}`,
+  const headingText = (
+    (payload.isTest ? "Test Notification — " : "") + (payload.subject || "(No Subject)")
+  ).slice(0, 200);
+
+  const tableRows: TelegramRichTableCell[][] = [
+    [
+      { text: { type: "bold", text: "From" }, is_header: true, align: "left", valign: "middle" },
+      { text: (payload.from || "Unknown").slice(0, 200), align: "left", valign: "middle" },
+    ],
+    [
+      { text: { type: "bold", text: "To" }, is_header: true, align: "left", valign: "middle" },
+      { text: (payload.to || `hi@${payload.domain}`).slice(0, 200), align: "left", valign: "middle" },
+    ],
   ];
+
   if (payload.attachmentCount && payload.attachmentCount > 0) {
-    lines.push(
-      `<b>Attachments:</b> ${payload.attachmentCount} file${payload.attachmentCount > 1 ? "s" : ""}`
-    );
-  }
-  if (payload.snippet) {
-    lines.push("", escapeHtml(payload.snippet.slice(0, 400)));
+    tableRows.push([
+      {
+        text: { type: "bold", text: "Attachments" },
+        is_header: true,
+        align: "left",
+        valign: "middle",
+      },
+      {
+        text: `${payload.attachmentCount} file${payload.attachmentCount > 1 ? "s" : ""}`,
+        align: "left",
+        valign: "middle",
+      },
+    ]);
   }
 
+  const blocks: TelegramInputRichBlock[] = [
+    { type: "heading", size: 3, text: headingText },
+    {
+      type: "table",
+      is_bordered: true,
+      is_compact: true,
+      cells: tableRows,
+    },
+  ];
+
+  if (payload.snippet) {
+    blocks.push({
+      type: "blockquote",
+      blocks: [{ type: "paragraph", text: payload.snippet.slice(0, 500) }],
+    });
+  }
+
+  blocks.push(
+    { type: "divider" },
+    {
+      type: "buttons",
+      align: "left",
+      buttons: [
+        {
+          text: `Open mail.${payload.domain}`,
+          style: "primary",
+          url: portalUrl,
+        },
+      ],
+    },
+    {
+      type: "footer",
+      text: `${payload.isTest ? "Y Mail Test" : "Y Mail"} • mail.${payload.domain}`,
+    }
+  );
+
+  const richMessage: TelegramInputRichMessage = { blocks };
+
   try {
-    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendRichMessage`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         chat_id: chatId,
-        text: lines.join("\n"),
-        parse_mode: "HTML",
-        disable_web_page_preview: true,
-        reply_markup: {
-          inline_keyboard: [[{ text: `Open mail.${payload.domain}`, url: portalUrl }]],
-        },
+        rich_message: richMessage,
       }),
     });
     const data = (await res.json().catch(() => ({}))) as { ok?: boolean; description?: string };

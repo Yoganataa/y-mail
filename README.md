@@ -14,7 +14,7 @@ A fast, self-hosted personal webmail portal built on **Cloudflare Workers**, **C
   - Built-in **English (default)** and **Bahasa Indonesia** localization switchable in Settings.
   - Inline **Quick Reply**, sender avatars, date grouping, unread filter, search, and Superhuman-style keyboard shortcuts (`C`, `R`, `J`/`K`, `S`, `E`, `/`, `?`).
   - Mobile-first bottom navigation bar, slide-over drawer, and bottom-sheet modals.
-- **Discord & Telegram Alerts:** Optional real-time incoming email notifications via Discord Webhooks and Telegram Bot (configurable via Settings UI or Worker secrets, both with built-in **Test** buttons).
+- **Discord & Telegram Alerts:** Optional real-time incoming email notifications via Discord Webhooks and Telegram Bot API (`sendRichMessage` structured `RichMessage` blocks), configurable via Settings UI or Worker secrets, both with built-in **Test** buttons.
 - **Secure by Default:** Password login with HMAC-SHA256 signed `HttpOnly` session cookies and sandboxed HTML email rendering.
 
 ---
