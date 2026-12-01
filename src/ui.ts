@@ -2161,7 +2161,13 @@ export function renderPortalHtml(domain: string, authenticated = false): string 
       if (!document.hidden && !$("app-view").classList.contains("hidden")) {
         refreshAll().catch(() => {});
       }
-    }, 30000);
+    }, 10000);
+
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && !$("app-view").classList.contains("hidden")) {
+        refreshAll().catch(() => {});
+      }
+    });
 
     applyLocale();
     if (INITIAL_AUTH) {
