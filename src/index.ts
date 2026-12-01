@@ -24,6 +24,8 @@ export interface Env {
   AUTH_SECRET: string;
   RESEND_API_KEY?: string;
   DISCORD_WEBHOOK_URL?: string;
+  TELEGRAM_BOT_TOKEN?: string;
+  TELEGRAM_CHAT_ID?: string;
 }
 
 interface StoredAttachment {
@@ -209,6 +211,91 @@ async function sendDiscordEmbed(
   }
 }
 
+function isValidTelegramToken(token: string): boolean {
+  return /^\d{5,}:[A-Za-z0-9_-]{20,}$/.test(token.trim());
+}
+
+function isValidTelegramChatId(chatId: string): boolean {
+  return /^(-?\d{5,}|@[A-Za-z0-9_]{5,})$/.test(chatId.trim());
+}
+
+async function getTelegramConfig(env: Env): Promise<{
+  token: string;
+  chatId: string;
+  source: "db" | "env" | "none";
+  enabled: boolean;
+}> {
+  const dbToken = (await getSetting(env, "telegram_bot_token"))?.trim() || "";
+  const dbChatId = (await getSetting(env, "telegram_chat_id"))?.trim() || "";
+  const envToken = (env.TELEGRAM_BOT_TOKEN || "").trim();
+  const envChatId = (env.TELEGRAM_CHAT_ID || "").trim();
+  const enabledVal = await getSetting(env, "telegram_enabled");
+  const enabled = enabledVal === null ? true : enabledVal !== "0";
+
+  if (dbToken && dbChatId && isValidTelegramToken(dbToken) && isValidTelegramChatId(dbChatId)) {
+    return { token: dbToken, chatId: dbChatId, source: "db", enabled };
+  }
+  if (envToken && envChatId && isValidTelegramToken(envToken) && isValidTelegramChatId(envChatId)) {
+    return { token: envToken, chatId: envChatId, source: "env", enabled };
+  }
+  return { token: "", chatId: "", source: "none", enabled };
+}
+
+async function sendTelegramNotification(
+  botToken: string,
+  chatId: string,
+  payload: {
+    domain: string;
+    to: string;
+    from: string;
+    subject: string;
+    snippet: string;
+    attachmentCount?: number;
+    isTest?: boolean;
+  }
+): Promise<{ ok: boolean; error?: string }> {
+  const portalUrl = `https://mail.${payload.domain}`;
+  const header = payload.isTest ? "🔔 <b>Y Mail — Test Notification</b>" : "📩 <b>New Email — Y Mail</b>";
+  const lines = [
+    header,
+    "",
+    `<b>Subject:</b> ${escapeHtml((payload.subject || "(No Subject)").slice(0, 200))}`,
+    `<b>From:</b> ${escapeHtml((payload.from || "Unknown").slice(0, 200))}`,
+    `<b>To:</b> ${escapeHtml((payload.to || `hi@${payload.domain}`).slice(0, 200))}`,
+  ];
+  if (payload.attachmentCount && payload.attachmentCount > 0) {
+    lines.push(
+      `<b>Attachments:</b> ${payload.attachmentCount} file${payload.attachmentCount > 1 ? "s" : ""}`
+    );
+  }
+  if (payload.snippet) {
+    lines.push("", escapeHtml(payload.snippet.slice(0, 400)));
+  }
+
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: lines.join("\n"),
+        parse_mode: "HTML",
+        disable_web_page_preview: true,
+        reply_markup: {
+          inline_keyboard: [[{ text: `Open mail.${payload.domain}`, url: portalUrl }]],
+        },
+      }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; description?: string };
+    if (!res.ok || data.ok === false) {
+      return { ok: false, error: data.description || `Telegram HTTP ${res.status}` };
+    }
+    return { ok: true };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || "Network error" };
+  }
+}
+
 export default {
   async email(message: ForwardableEmailMessage, env: Env, ctx: ExecutionContext): Promise<void> {
     const targetAddress = normalizeEmailAddress(message.to);
@@ -305,20 +392,34 @@ export default {
       )
       .run();
 
-    // Non-blocking Discord webhook notification
+    // Non-blocking Discord & Telegram notifications
     ctx.waitUntil(
       (async () => {
-        const discord = await getDiscordConfig(env);
-        if (!discord.enabled || !discord.url) return;
         const fromDisplay = fromName ? `${fromName} <${fromAddress}>` : fromAddress;
-        await sendDiscordEmbed(discord.url, {
+        const notifPayload = {
           domain,
           to: targetAddress,
           from: fromDisplay,
           subject,
           snippet,
           attachmentCount: attachments.length,
-        });
+        };
+
+        const [discord, telegram] = await Promise.all([
+          getDiscordConfig(env),
+          getTelegramConfig(env),
+        ]);
+
+        const tasks: Promise<unknown>[] = [];
+        if (discord.enabled && discord.url) {
+          tasks.push(sendDiscordEmbed(discord.url, notifPayload));
+        }
+        if (telegram.enabled && telegram.token && telegram.chatId) {
+          tasks.push(sendTelegramNotification(telegram.token, telegram.chatId, notifPayload));
+        }
+        if (tasks.length > 0) {
+          await Promise.allSettled(tasks);
+        }
       })()
     );
   },
@@ -340,11 +441,13 @@ export default {
       });
     }
 
-    // Portal UI
+    // Portal UI (server-side session check prevents login modal flash on refresh)
     if (method === "GET" && (path === "/" || path === "/index.html")) {
-      return new Response(renderPortalHtml(domain), {
+      const authenticated = await verifySession(request, env.AUTH_SECRET || "");
+      return new Response(renderPortalHtml(domain, authenticated), {
         headers: {
           "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store",
           "X-Content-Type-Options": "nosniff",
           "X-Frame-Options": "DENY",
         },
@@ -761,7 +864,10 @@ export default {
       if (path === "/api/settings" && method === "GET") {
         const catchAllMode = await getCatchAllMode(env);
         const outboundProvider = env.RESEND_API_KEY?.trim() ? "resend" : "cloudflare";
-        const discord = await getDiscordConfig(env);
+        const [discord, telegram] = await Promise.all([
+          getDiscordConfig(env),
+          getTelegramConfig(env),
+        ]);
         return json({
           domain,
           catch_all_mode: catchAllMode,
@@ -769,6 +875,10 @@ export default {
           discord_webhook_configured: Boolean(discord.url),
           discord_webhook_source: discord.source,
           discord_webhook_enabled: discord.enabled,
+          telegram_configured: Boolean(telegram.token && telegram.chatId),
+          telegram_source: telegram.source,
+          telegram_enabled: telegram.enabled,
+          telegram_chat_id: telegram.source === "db" ? telegram.chatId : "",
         });
       }
 
@@ -777,6 +887,9 @@ export default {
           catch_all_mode?: string;
           discord_webhook_url?: string;
           discord_webhook_enabled?: boolean;
+          telegram_bot_token?: string;
+          telegram_chat_id?: string;
+          telegram_enabled?: boolean;
         } | null;
 
         if (body?.catch_all_mode === "accept" || body?.catch_all_mode === "reject") {
@@ -801,13 +914,45 @@ export default {
           }
         }
 
-        const discord = await getDiscordConfig(env);
+        if (typeof body?.telegram_enabled === "boolean") {
+          await setSetting(env, "telegram_enabled", body.telegram_enabled ? "1" : "0");
+        }
+
+        if (typeof body?.telegram_bot_token === "string") {
+          const trimmed = body.telegram_bot_token.trim();
+          if (trimmed === "") {
+            await setSetting(env, "telegram_bot_token", "");
+          } else if (!isValidTelegramToken(trimmed)) {
+            return json({ error: "Invalid Telegram bot token format." }, 400);
+          } else {
+            await setSetting(env, "telegram_bot_token", trimmed);
+          }
+        }
+
+        if (typeof body?.telegram_chat_id === "string") {
+          const trimmed = body.telegram_chat_id.trim();
+          if (trimmed === "") {
+            await setSetting(env, "telegram_chat_id", "");
+          } else if (!isValidTelegramChatId(trimmed)) {
+            return json({ error: "Invalid Telegram chat ID. Use a numeric ID or @channel." }, 400);
+          } else {
+            await setSetting(env, "telegram_chat_id", trimmed);
+          }
+        }
+
+        const [discord, telegram] = await Promise.all([
+          getDiscordConfig(env),
+          getTelegramConfig(env),
+        ]);
         return json({
           ok: true,
           catch_all_mode: await getCatchAllMode(env),
           discord_webhook_configured: Boolean(discord.url),
           discord_webhook_source: discord.source,
           discord_webhook_enabled: discord.enabled,
+          telegram_configured: Boolean(telegram.token && telegram.chatId),
+          telegram_source: telegram.source,
+          telegram_enabled: telegram.enabled,
         });
       }
 
@@ -844,6 +989,41 @@ export default {
 
         if (!res.ok) {
           return json({ error: res.error || "Failed to send test webhook" }, 502);
+        }
+        return json({ ok: true });
+      }
+
+      if (path === "/api/settings/telegram/test" && method === "POST") {
+        const body = (await request.json().catch(() => null)) as {
+          bot_token?: string;
+          chat_id?: string;
+        } | null;
+
+        const saved = await getTelegramConfig(env);
+        const token = (body?.bot_token || "").trim() || saved.token;
+        const chatId = (body?.chat_id || "").trim() || saved.chatId;
+
+        if (!token || !chatId) {
+          return json({ error: "Please provide both Telegram bot token and chat ID." }, 400);
+        }
+        if (!isValidTelegramToken(token)) {
+          return json({ error: "Invalid Telegram bot token format." }, 400);
+        }
+        if (!isValidTelegramChatId(chatId)) {
+          return json({ error: "Invalid Telegram chat ID. Use a numeric ID or @channel." }, 400);
+        }
+
+        const res = await sendTelegramNotification(token, chatId, {
+          domain,
+          to: `hi@${domain}`,
+          from: `Y Mail <hi@${domain}>`,
+          subject: "Telegram bot connected",
+          snippet: `Incoming emails to *@${domain} will now be delivered to this chat.`,
+          isTest: true,
+        });
+
+        if (!res.ok) {
+          return json({ error: res.error || "Failed to send Telegram test message" }, 502);
         }
         return json({ ok: true });
       }

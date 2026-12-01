@@ -14,7 +14,7 @@ A fast, self-hosted personal webmail portal built on **Cloudflare Workers**, **C
   - Built-in **English (default)** and **Bahasa Indonesia** localization switchable in Settings.
   - Inline **Quick Reply**, sender avatars, date grouping, unread filter, search, and Superhuman-style keyboard shortcuts (`C`, `R`, `J`/`K`, `S`, `E`, `/`, `?`).
   - Mobile-first bottom navigation bar, slide-over drawer, and bottom-sheet modals.
-- **Discord Webhook Alerts:** Optional real-time Discord embed notifications for every incoming email (configurable via Settings UI or `DISCORD_WEBHOOK_URL` secret, with a built-in **Test** button).
+- **Discord & Telegram Alerts:** Optional real-time incoming email notifications via Discord Webhooks and Telegram Bot (configurable via Settings UI or Worker secrets, both with built-in **Test** buttons).
 - **Secure by Default:** Password login with HMAC-SHA256 signed `HttpOnly` session cookies and sandboxed HTML email rendering.
 
 ---
@@ -92,14 +92,18 @@ bunx wrangler secret put AUTH_SECRET
 bunx wrangler secret put RESEND_API_KEY
 ```
 
-#### Discord Webhook Notifications (Optional)
+#### Discord & Telegram Notifications (Optional)
 
-Receive real-time embed alerts in a Discord channel whenever a new email arrives:
+Receive real-time alerts whenever a new email arrives:
 
-- **Via Settings UI:** Open **Settings (`⚙`)** in the webmail portal, paste your Discord webhook URL (`https://discord.com/api/webhooks/...`), click **Test**, and click **Save**.
-- **Or via Worker secret:**
+- **Discord Webhook:** Open **Settings (`⚙`)** → paste your Discord webhook URL (`https://discord.com/api/webhooks/...`) → click **Test** → **Save**, or set via secret:
   ```bash
   bunx wrangler secret put DISCORD_WEBHOOK_URL
+  ```
+- **Telegram Bot:** Create a bot with `@BotFather`, open **Settings (`⚙`)** → enter your **Bot Token** and **Chat ID** (numeric ID or `@channel`) → click **Test** → **Save**, or set via secrets:
+  ```bash
+  bunx wrangler secret put TELEGRAM_BOT_TOKEN
+  bunx wrangler secret put TELEGRAM_CHAT_ID
   ```
 
 ### 5. Deploy

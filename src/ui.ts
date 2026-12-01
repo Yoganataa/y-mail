@@ -25,7 +25,7 @@ export function renderFaviconSvg(): string {
 </svg>`;
 }
 
-export function renderPortalHtml(domain: string): string {
+export function renderPortalHtml(domain: string, authenticated = false): string {
   const yLogoSvg = `<img src="/favicon.svg?v=2" alt="Y Mail" style="width:100%;height:100%;display:block;border-radius:inherit;" />`;
 
   return `<!DOCTYPE html>
@@ -608,7 +608,7 @@ export function renderPortalHtml(domain: string): string {
 </head>
 <body>
   <!-- Login View -->
-  <div id="login-view">
+  <div id="login-view"${authenticated ? ' class="hidden"' : ""}>
     <div class="login-card">
       <div class="login-top">
         <div class="brand-row">
@@ -634,7 +634,7 @@ export function renderPortalHtml(domain: string): string {
   </div>
 
   <!-- Main App View -->
-  <div id="app-view" class="hidden">
+  <div id="app-view"${authenticated ? "" : ' class="hidden"'}>
     <div id="drawer-backdrop" class="drawer-backdrop"></div>
 
     <aside id="sidebar" class="sidebar">
@@ -982,6 +982,24 @@ export function renderPortalHtml(domain: string): string {
           <div id="discord-hint" style="font-size:11.5px;color:var(--text-muted);margin-top:6px;"></div>
         </div>
 
+        <div style="padding:12px;border-radius:10px;background:var(--bg);border:1px solid var(--border);margin-bottom:14px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+            <label for="telegram-enabled" style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer;">
+              <input id="telegram-enabled" type="checkbox" style="accent-color:var(--accent);width:15px;height:15px;" />
+              <span data-i18n="telegramTitle">Telegram bot notifications</span>
+            </label>
+            <span id="telegram-status-badge" class="pill" style="font-size:11px;"></span>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            <input id="telegram-token-input" class="input" type="password" autocomplete="off" data-i18n-placeholder="telegramTokenPlaceholder" placeholder="Bot token (123456:ABC-DEF...)" style="font-size:12.5px;padding:8px 10px;" />
+            <div style="display:flex;gap:6px;">
+              <input id="telegram-chat-input" class="input" type="text" data-i18n-placeholder="telegramChatPlaceholder" placeholder="Chat ID (e.g. 123456789 or @channel)" style="font-size:12.5px;padding:8px 10px;" />
+              <button id="telegram-test-btn" type="button" class="btn-secondary" style="white-space:nowrap;" data-i18n="test">Test</button>
+            </div>
+          </div>
+          <div id="telegram-hint" style="font-size:11.5px;color:var(--text-muted);margin-top:6px;"></div>
+        </div>
+
         <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-radius:10px;background:var(--bg);border:1px solid var(--border);">
           <div>
             <div style="font-size:12px;color:var(--text-muted);" data-i18n="outboundProvider">Outbound provider</div>
@@ -1028,6 +1046,7 @@ export function renderPortalHtml(domain: string): string {
 
   <script>
     const DOMAIN = ${JSON.stringify(domain)};
+    const INITIAL_AUTH = ${authenticated ? "true" : "false"};
     const AVATAR_COLORS = ["#6366f1","#8b5cf6","#ec4899","#f43f5e","#f59e0b","#10b981","#06b6d4","#3b82f6"];
 
     const I18N = {
@@ -1111,6 +1130,12 @@ export function renderPortalHtml(domain: string): string {
         test: "Test",
         testing: "Testing...",
         discordTestOk: "Test notification sent to Discord",
+        telegramTitle: "Telegram bot notifications",
+        telegramTokenPlaceholder: "Bot token (123456:ABC-DEF...)",
+        telegramChatPlaceholder: "Chat ID (e.g. 123456789 or @channel)",
+        telegramHintEmpty: "Create a bot with @BotFather and enter your bot token & chat ID.",
+        telegramHintSaved: "Telegram bot is saved. Leave token blank to keep current credentials.",
+        telegramTestOk: "Test notification sent to Telegram",
         scCompose: "Compose email",
         scReply: "Reply",
         scNext: "Next message",
@@ -1226,6 +1251,12 @@ export function renderPortalHtml(domain: string): string {
         test: "Tes",
         testing: "Mengirim...",
         discordTestOk: "Notifikasi tes terkirim ke Discord",
+        telegramTitle: "Notifikasi bot Telegram",
+        telegramTokenPlaceholder: "Token bot (123456:ABC-DEF...)",
+        telegramChatPlaceholder: "Chat ID (mis. 123456789 atau @channel)",
+        telegramHintEmpty: "Buat bot lewat @BotFather lalu masukkan token bot & chat ID.",
+        telegramHintSaved: "Bot Telegram sudah tersimpan. Kosongkan token jika tidak ingin mengubah.",
+        telegramTestOk: "Notifikasi tes terkirim ke Telegram",
         scCompose: "Tulis email",
         scReply: "Balas",
         scNext: "Pesan berikutnya",
@@ -1990,6 +2021,17 @@ export function renderPortalHtml(domain: string): string {
         $("discord-status-badge").textContent = t("discordNotSet");
         $("discord-hint").textContent = t("discordHintEmpty");
       }
+      $("telegram-enabled").checked = data.telegram_enabled !== false;
+      $("telegram-token-input").value = "";
+      $("telegram-chat-input").value = data.telegram_chat_id || "";
+      if (data.telegram_configured) {
+        $("telegram-status-badge").textContent =
+          data.telegram_source === "env" ? t("discordConfiguredEnv") : t("discordConfiguredDb");
+        $("telegram-hint").textContent = t("telegramHintSaved");
+      } else {
+        $("telegram-status-badge").textContent = t("discordNotSet");
+        $("telegram-hint").textContent = t("telegramHintEmpty");
+      }
       const pill = $("outbound-provider-label");
       if (data.outbound_provider === "resend") {
         pill.textContent = t("providerResend");
@@ -2019,6 +2061,27 @@ export function renderPortalHtml(domain: string): string {
       }
     };
 
+    $("telegram-test-btn").onclick = async () => {
+      const btn = $("telegram-test-btn");
+      btn.disabled = true;
+      btn.textContent = t("testing");
+      try {
+        await api("/api/settings/telegram/test", {
+          method: "POST",
+          body: JSON.stringify({
+            bot_token: $("telegram-token-input").value.trim(),
+            chat_id: $("telegram-chat-input").value.trim(),
+          }),
+        });
+        showToast(t("telegramTestOk"));
+      } catch (err) {
+        showToast(err.message, "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = t("test");
+      }
+    };
+
     $("save-settings-btn").onclick = async () => {
       const nextLang = $("language-select").value === "id" ? "id" : "en";
       state.lang = nextLang;
@@ -2029,10 +2092,19 @@ export function renderPortalHtml(domain: string): string {
       const patchBody = {
         catch_all_mode: $("catch-all-select").value,
         discord_webhook_enabled: $("discord-enabled").checked,
+        telegram_enabled: $("telegram-enabled").checked,
       };
       const newDiscordUrl = $("discord-url-input").value.trim();
       if (newDiscordUrl) {
         patchBody.discord_webhook_url = newDiscordUrl;
+      }
+      const newTgToken = $("telegram-token-input").value.trim();
+      if (newTgToken) {
+        patchBody.telegram_bot_token = newTgToken;
+      }
+      const newTgChat = $("telegram-chat-input").value.trim();
+      if (newTgChat) {
+        patchBody.telegram_chat_id = newTgChat;
       }
       try {
         await api("/api/settings", {
@@ -2092,7 +2164,11 @@ export function renderPortalHtml(domain: string): string {
     }, 30000);
 
     applyLocale();
-    checkAuth();
+    if (INITIAL_AUTH) {
+      refreshAll();
+    } else {
+      checkAuth();
+    }
   </script>
 </body>
 </html>`;
