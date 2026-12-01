@@ -1,0 +1,22 @@
+{
+  "name": "y-mail",
+  "version": "1.0.0",
+  "description": "Self-hosted personal webmail portal powered by Cloudflare Workers, D1, Email Routing, and Resend.",
+  "author": "Yoganataa",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bunx wrangler dev",
+    "deploy": "bunx wrangler deploy",
+    "typecheck": "bunx tsc --noEmit",
+    "db:migrate": "bunx wrangler d1 execute y-mail-db --remote --file=./migrations/0001_init.sql"
+  },
+  "dependencies": {
+    "postal-mime": "^2.4.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260401.0",
+    "typescript": "^5.8.2"
+  }
+}
